@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "audit": {
+      "command": "node",
+      "args": ["${PLUGIN_ROOT}/server.cjs"],
+      "env": { "CODEX_AUDIT_DATA": "${PLUGIN_DATA}" }
+    }
+  }
+}

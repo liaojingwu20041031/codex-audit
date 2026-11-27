@@ -1,0 +1,23 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "codex-audit",
+  "displayName": "Codex 独立科研与工程审核",
+  "version": "0.1.0",
+  "description": "选择 Codex 主线程与工程，Gemini 按需独立取证。用户确认版本及 GPT 侧聊目标后转发，GPT 核验成立部分直接下发明确主线程执行。",
+  "logo": "assets/icon.png",
+  "author": {
+    "name": "Codex Audit contributors"
+  },
+  "repository": "https://github.com/liaojingwu20041031/codex-audit",
+  "license": "MIT",
+  "keywords": [
+    "codex",
+    "research",
+    "audit",
+    "mcp-apps"
+  ],
+  "suggestedPrompts": [
+    "打开 Codex 独立审核侧栏",
+    "介绍进展审核、探索创新与定稿转发流程"
+  ]
+}

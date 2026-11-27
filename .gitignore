@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-plugin/
+release/
+.local/
+test-results/
+.env*
+*.log
+.serena/
+coverage/
