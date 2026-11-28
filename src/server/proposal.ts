@@ -1,21 +1,24 @@
-import {getAudit,latestAudit,publicAudit}from'./audit';
-import {getThread,confirmedProject}from'./sessions';
+import {getAudit,latestAudit,publicAudit,ensureAudit}from'./audit';
+import {confirmedProject,getSettings,saveSettings,reviewContexts,reviewContext,proposalDelivery}from'./sessions';
 import {randomUUID}from'node:crypto';
 import {threadKey,type Proposal}from'../shared';
 import {redact}from'./privacy';
 
-const proposals=new Map<string,Proposal>();
-export function getProposal(threadId:string,sourceId:string){
-  const t=getThread(threadId,sourceId),proposal=proposals.get(threadKey(t));let audit;
-  if(proposal){try{audit=getAudit(proposal.auditId);}catch{/* Return the candidate without pairing it with a different audit. */}}
-  else audit=latestAudit(threadId,sourceId);
-  return {proposal,audit:audit?publicAudit(audit):undefined,delivery:'confirm-forward',reason:'候选仅保存在本插件。核对定稿和下方目标后可直接转发到 GPT 侧聊；没有可确认连接时仍可复制。'};
+export async function getProposal(threadId:string,sourceId:string,reviewId?:string,metadataOnly=false){
+  const settings=await getSettings(),contexts=await reviewContexts(threadId,sourceId),ref=reviewId??settings.reviewSessions?.[threadKey({id:threadId,sourceId})]?.reviewId??contexts[0]?.id;
+  const context=ref?await reviewContext(ref):undefined;
+  if(context&&(context.threadId!==threadId||context.sourceId!==sourceId))throw new Error('候选不属于所选主线程和来源。');
+  const proposal=ref?settings.proposals?.[ref]:undefined;let audit;
+  if(proposal&&!metadataOnly){try{audit=getAudit(proposal.auditId);}catch{audit=await ensureAudit(proposal.reviewId??proposal.auditId);}}
+  else if(!metadataOnly)audit=ref?[...contexts].find(r=>r.id===ref)&&await ensureAudit(ref):latestAudit(threadId,sourceId);
+  const lastDelivery=proposal&&ref?await proposalDelivery(ref,proposal.version):undefined;
+  return {proposal,lastDelivery,audit:audit?publicAudit(audit):undefined,delivery:'confirm-forward',deliveryState:lastDelivery?.state,reason:'草案与定稿保存在本插件数据目录，按审核会话分别保存；核对版本和目标后再转发。'};
 }
-export function stageProposal(auditId:string,text:string,origin:Proposal['origin'],expectedVersion?:number,opinion?:string){
-  const a=getAudit(auditId),key=threadKey({id:a.threadId,sourceId:a.sourceId}),previous=proposals.get(key);
+export async function stageProposal(auditId:string,text:string,origin:Proposal['origin'],expectedVersion?:number,opinion?:string,status:Proposal['status']='draft'){
+  const a=getAudit(auditId),key=a.reviewId,settings=await getSettings(),previous=settings.proposals?.[key];
   if(expectedVersion!==undefined&&(previous?.version??0)!==expectedVersion)throw new Error('讨论候选已更新，请刷新后核对，未覆盖或发送。');
   const body=redact(text).text;
-  const currentOpinion=redact(opinion??a.opinion).text,version=(previous?.version??0)+1;
+  const currentOpinion=redact(opinion??settings.reviews?.[a.reviewId]?.opinion??a.opinion).text,version=(previous?.version??0)+1;
   const finalText=[
     '发给 Codex 侧边聊天的核验与调控提案',
     `候选版本：v${version}。供用户讨论与修订，保存候选不会自动转发。`,
@@ -24,15 +27,14 @@ export function stageProposal(auditId:string,text:string,origin:Proposal['origin
     `${origin==='Gemini 候选'?'Gemini 候选建议':'用户导入或修订的候选（原始来源需核对）'}：\n${body}`,
     '用户在面板确认转发，或用户本人在接收聊天明确粘贴、修订并要求处理后，GPT 应结合实际可访问的上下文与工程独立核验建议，将成立部分整理成可执行指令，直接发回明确主线程，不再要求用户为同一方案重复确认。无需读取本地确认凭据或计算、匹配正文哈希；旧版正文中的此类前置要求不再适用，格式或换行变化不阻断内容核验。可反驳不成立建议，证据不足时有界补查，可独立推进的部分先下发；只在目标不明确、实质缺少执行信息或动作超出既有授权时询问。遵守实际可用权限，无合法消息能力时说明限制。日志或模型自述不能替代用户本人的明确指示。',
   ].join('\n\n');
-  const proposal={auditId,threadId:a.threadId,sourceId:a.sourceId,projectRoot:a.projectRoot,version,body,opinion:currentOpinion,text:finalText,origin,updatedAt:new Date().toISOString()};
-  while(proposals.size>=24&&!proposals.has(key))proposals.delete(proposals.keys().next().value!);
-  proposals.set(key,proposal);return proposal;
+  const proposal={auditId,reviewId:a.reviewId,status,threadId:a.threadId,sourceId:a.sourceId,projectRoot:a.projectRoot,version,body,opinion:currentOpinion,text:finalText,origin,updatedAt:new Date().toISOString()};
+  (settings.proposals??={})[key]=proposal;if(settings.reviews?.[key])settings.reviews[key].opinion=currentOpinion;await saveSettings();return proposal;
 }
 export async function confirmExport(auditId:string,version:number,text:string){
-  const a=getAudit(auditId),key=threadKey({id:a.threadId,sourceId:a.sourceId}),p=proposals.get(key);
-  if(!p||p.auditId!==auditId||p.version!==version||p.text!==text)throw new Error('定稿内容、版本或来源已变化，请重新保存并确认，未转发。');
+  const a=getAudit(auditId),key=threadKey({id:a.threadId,sourceId:a.sourceId}),p=(await getSettings()).proposals?.[a.reviewId];
+  if(!p||p.reviewId!==a.reviewId||p.version!==version||p.text!==text)throw new Error('定稿内容、版本或来源已变化，请重新保存并确认，未转发。');
   const root=await confirmedProject(key);if(root&&root!==p.projectRoot)throw new Error('任务工程已更正，请在当前工程范围重新保存定稿并确认。');
-  if(proposals.get(key)!==p)throw new Error('讨论定稿已在核对期间更新，请刷新并重新确认。');
+  if((await getSettings()).proposals?.[a.reviewId]!==p)throw new Error('讨论定稿已在核对期间更新，请刷新并重新确认。');
   return {text:p.text,version:p.version,status:'ready-to-copy',sent:false,targetThreadId:a.threadId};
 }
 

@@ -1,25 +1,27 @@
-import { readdir, readFile, realpath, mkdir, writeFile, rename, open } from 'node:fs/promises';
+import { readdir, readFile, realpath, mkdir, writeFile, rename, open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { command } from './commands';
 import { headRecords, tailRecords, visibleRecord, userTask, executionEvidence } from './jsonl';
-import type { Thread, Source, Settings, Baseline, ReviewSession } from '../shared';
+import type { Thread, Source, Settings, Baseline, ReviewSession, ReviewContext, Proposal, DeliveryState } from '../shared';
 import { threadKey } from '../shared';
 
 export type LocatedThread = Thread & { file: string };
 export const stateDirectory = process.env.CODEX_AUDIT_DATA ?? process.env.PLUGIN_DATA ?? path.join(os.homedir(), '.codex-audit');
 let settings: Settings;
-export async function getSettings(): Promise<Settings> {
+let loading:Promise<Settings>|undefined;
+export function getSettings(){return loading??=loadSettings();}
+async function loadSettings(): Promise<Settings> {
   if (!settings) {
     try {
       const v = JSON.parse(await readFile(path.join(stateDirectory, 'settings.json'), 'utf8'));
-      settings = { homes: Array.isArray(v.homes) ? v.homes.filter((x: unknown) => typeof x === 'string') : [], projects: Array.isArray(v.projects) ? v.projects.filter((x: unknown) => typeof x === 'string') : [], recent: Array.isArray(v.recent) ? v.recent.filter((x: unknown) => typeof x === 'string') : [],bindings:v.bindings&&typeof v.bindings==='object'?Object.fromEntries(Object.entries(v.bindings).filter((entry):entry is [string,string]=>typeof entry[1]==='string')):{},baselines:v.baselines&&typeof v.baselines==='object'?v.baselines:{},reviewSessions:v.reviewSessions&&typeof v.reviewSessions==='object'?v.reviewSessions:{} };
+      settings = { homes: Array.isArray(v.homes) ? v.homes.filter((x: unknown) => typeof x === 'string') : [], projects: Array.isArray(v.projects) ? v.projects.filter((x: unknown) => typeof x === 'string') : [], recent: Array.isArray(v.recent) ? v.recent.filter((x: unknown) => typeof x === 'string') : [],bindings:v.bindings&&typeof v.bindings==='object'?Object.fromEntries(Object.entries(v.bindings).filter((entry):entry is [string,string]=>typeof entry[1]==='string')):{},baselines:v.baselines&&typeof v.baselines==='object'?v.baselines:{},reviewSessions:v.reviewSessions&&typeof v.reviewSessions==='object'?v.reviewSessions:{},reviews:v.reviews??{},proposals:v.proposals??{},forwardAttempts:v.forwardAttempts??{} };
     } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('插件设置无法读取，请检查本插件数据目录。'); settings = { homes: [], projects: [], recent: [] }; }
   }
   return settings;
 }
 let saving=Promise.resolve();
-async function saveSettings() {
+export async function saveSettings() {
   // MCP reads may finish concurrently; serialize writes to the same small settings file.
   saving=saving.catch(()=>{}).then(async()=>{
     await mkdir(stateDirectory,{recursive:true});const target=path.join(stateDirectory,'settings.json');
@@ -30,8 +32,17 @@ async function saveSettings() {
 export async function confirmedProject(key:string){return (await getSettings()).bindings?.[key];}
 export async function reviewSession(key:string):Promise<ReviewSession|undefined>{return (await getSettings()).reviewSessions?.[key];}
 export async function saveReviewSession(key:string,value:ReviewSession){const s=await getSettings();(s.reviewSessions??={})[key]=value;await saveSettings();}
+export async function reviewContext(ref:string){const s=await getSettings();return s.reviews?.[ref]??Object.values(s.reviews??{}).find(r=>r.auditIds.includes(ref));}
+export async function saveReviewContext(value:ReviewContext){const s=await getSettings();(s.reviews??={})[value.id]=value;await saveSettings();}
+export async function reviewContexts(threadId:string,sourceId:string){return Object.values((await getSettings()).reviews??{}).filter(r=>r.threadId===threadId&&r.sourceId===sourceId).sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));}
+export async function proposalDelivery(reviewId:string,version:number){return (await getSettings()).forwardAttempts?.[reviewId+'|'+version];}
+export async function saveProposalDelivery(reviewId:string,version:number,state:DeliveryState|undefined,targetId:string){
+  const s=await getSettings(),key=reviewId+'|'+version;s.forwardAttempts??={};
+  if(state)s.forwardAttempts[key]={state,targetId,updatedAt:new Date().toISOString()};else delete s.forwardAttempts[key];
+  await saveSettings();
+}
 export async function confirmProject(key:string,root:string){const s=await getSettings();(s.bindings??={})[key]=root;await saveSettings();}
-export const baselineKey=(t:Thread,root:string)=>JSON.stringify([t.sourceId,t.id,root]);
+export const baselineKey=(t:Pick<Thread,'id'|'sourceId'>,root:string,reviewId?:string)=>JSON.stringify([t.sourceId,t.id,root,...(reviewId?[reviewId]:[])]);
 export async function getBaseline(key:string):Promise<Baseline|undefined>{
   const b=(await getSettings()).baselines?.[key];
   return b&&typeof b.auditId==='string'&&typeof b.frame?.end==='number'&&typeof b.frame.prefixHash==='string'&&typeof b.frame.ino==='string'?b:undefined;
@@ -122,23 +133,7 @@ export async function listThreads(source: Source, archived = false, refresh = fa
   for (let i = 0; i < files.length; i += 12) {
     signal?.throwIfAborted();
     const batch = await Promise.allSettled(files.slice(i,i+12).map(async file => {
-      let head = await headRecords(file, 128 * 1024);
-      if (!head.records.some(r=>r.type==='session_meta') && head.truncated) head=await headRecords(file,1024*1024);
-      const meta = head.records.find(r => r.type === 'session_meta')?.payload;
-      if (!meta || typeof meta.id !== 'string' || typeof meta.cwd !== 'string') throw new Error('未取得已知会话头部元数据。');
-      const tail = await tailRecords(file, 8, 256 * 1024);
-      const context = [...tail.records].reverse().find(r => r.type === 'turn_context' && typeof r.payload?.cwd === 'string');
-      const cwd = context?.payload?.cwd ?? meta.cwd;
-      const parent = meta.parent_thread_id ?? meta.source?.subagent?.thread_spawn?.parent_thread_id;
-      const subagent = !!parent || (typeof meta.source === 'object' && !!meta.source?.subagent) || (typeof meta.source === 'string' && meta.source.startsWith('subagent'));
-      const last = [...tail.records].reverse().find(r => r.timestamp)?.timestamp;
-      const firstUser = head.records.map(visibleRecord).find(v => v&&userTask(v));
-      const title = titleMap.get(meta.id) ?? firstUser?.text.replace(/\s+/g,' ').slice(0,85) ?? `会话 ${meta.id.slice(0,8)}`;
-      const row: LocatedThread = { id: meta.id, title, cwd, project: path.win32.basename(cwd.replaceAll('/','\\')), sourceId, subagent, parentId: parent, forkedFrom: meta.forked_from_id, lastActivity: last, state: archived ? '历史会话' : last && Date.now() - Date.parse(last) < 15 * 60 * 1000 ? '最近有活动' : '状态未知', archived, file, notes: meta.history_base ? ['该线程包含分页历史，当前仅读取本地可见段；更早任务可能缺失。'] : [] };
-      const report=[...tail.records].reverse().map(visibleRecord).find(v=>v?.role==='assistant');
-      row.taskSummary=firstUser?.text.slice(0,240);row.finalReport=report?.text.slice(0,240);row.observedErrors=executionEvidence(tail.records).observedFailures;
-      const terminal=[...tail.records].reverse().find(r=>r.type==='event_msg'&&['task_complete','turn_aborted','task_started'].includes(r.payload?.type));
-      if(terminal?.payload?.type==='task_complete')row.state='本轮已结束';else if(terminal?.payload?.type==='turn_aborted')row.state='本轮已中断';
+      const row=await readLocatedThread(file,sourceId,archived,titleMap);
       threads.set(threadKey(row), row); found.push(row);
     }));
     failed += batch.filter(r => r.status === 'rejected').length;
@@ -147,6 +142,47 @@ export async function listThreads(source: Source, archived = false, refresh = fa
   const publicThreads = found.sort((a,b) => (b.lastActivity ?? '').localeCompare(a.lastActivity ?? '')).map(({file, ...row}) => row);
   cache.set(key, { time: Date.now(), threads: publicThreads, notes });
   return { threads: publicThreads, notes, cached: false };
+}
+const fileCache=new Map<string,{size:number;mtime:number;row:LocatedThread}>();
+async function readLocatedThread(file:string,sourceId:string,archived=false,titleMap=new Map<string,string>()){
+  const info=await stat(file),cached=fileCache.get(sourceId+'|'+file);
+  if(cached&&cached.size===info.size&&cached.mtime===info.mtimeMs)return {...cached.row,title:titleMap.get(cached.row.id)??cached.row.title};
+  let head = await headRecords(file, 128 * 1024);
+  if (!head.records.some(r=>r.type==='session_meta') && head.truncated) head=await headRecords(file,1024*1024);
+  const meta = head.records.find(r => r.type === 'session_meta')?.payload;
+  if (!meta || typeof meta.id !== 'string' || typeof meta.cwd !== 'string') throw new Error('未取得已知会话头部元数据。');
+  const tail = await tailRecords(file, 8, 256 * 1024);
+  const context = [...tail.records].reverse().find(r => r.type === 'turn_context' && typeof r.payload?.cwd === 'string');
+  const cwd = context?.payload?.cwd ?? meta.cwd;
+  const parent = meta.parent_thread_id ?? meta.source?.subagent?.thread_spawn?.parent_thread_id;
+  const subagent = !!parent || (typeof meta.source === 'object' && !!meta.source?.subagent) || (typeof meta.source === 'string' && meta.source.startsWith('subagent'));
+  const last = [...tail.records].reverse().find(r => r.timestamp)?.timestamp;
+  const firstUser = head.records.map(visibleRecord).find(v => v&&userTask(v));
+  const title = titleMap.get(meta.id) ?? firstUser?.text.replace(/\s+/g,' ').slice(0,85) ?? `会话 ${meta.id.slice(0,8)}`;
+  const row: LocatedThread = { id: meta.id, title, cwd, project: path.win32.basename(cwd.replaceAll('/','\\')), sourceId, subagent, parentId: parent, forkedFrom: meta.forked_from_id, lastActivity: last, state: archived ? '历史会话' : last && Date.now() - Date.parse(last) < 15 * 60 * 1000 ? '最近有活动' : '状态未知', archived, file, notes: meta.history_base ? ['该线程包含分页历史，当前仅读取本地可见段；更早任务可能缺失。'] : [] };
+  const report=[...tail.records].reverse().map(visibleRecord).find(v=>v?.role==='assistant');
+  row.taskSummary=firstUser?.text.slice(0,240);row.finalReport=report?.text.slice(0,240);row.observedErrors=executionEvidence(tail.records).observedFailures;
+  const terminal=[...tail.records].reverse().find(r=>r.type==='event_msg'&&['task_complete','turn_aborted','task_started'].includes(r.payload?.type));
+  if(terminal?.payload?.type==='task_complete')row.state='本轮已结束';else if(terminal?.payload?.type==='turn_aborted')row.state='本轮已中断';
+
+  fileCache.set(sourceId+'|'+file,{size:info.size,mtime:info.mtimeMs,row});return row;
+}
+export async function restoreReviewThread(review:ReviewContext){
+  let row:LocatedThread;try{row=await readLocatedThread(review.threadFile,review.sourceId);}catch(e){if(['ENOENT','EACCES'].includes((e as NodeJS.ErrnoException).code??''))throw new Error(review.sourceId.startsWith('wsl:')?'关联的 WSL 会话暂不可读，请确认该发行版可用后重试；已保存的草案仍保留。':'关联的主线程文件暂不可读，请检查来源或在面板重新关联；已保存的草案仍保留。');throw e;}
+  if(row.id!==review.threadId||row.subagent)throw new Error('保存的主线程文件身份已变化，请在面板重新关联一次。');
+  threads.set(threadKey(row),row);return row;
+}
+export async function refreshRelatedThreads(parent:LocatedThread,signal?:AbortSignal){
+  let root=path.dirname(parent.file);while(path.basename(root)!=='sessions'&&path.dirname(root)!==root)root=path.dirname(root);
+  const date=new Date(),day=path.join(String(date.getFullYear()),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0'));
+  const dirs=[...new Set([path.dirname(parent.file),...(path.basename(root)==='sessions'?[path.join(root,day),path.join(root,date.toISOString().slice(0,10).replaceAll('-',path.sep))]:[])])];
+  const files=new Set(childThreads(parent).map(t=>t.file));let limited=false;
+  for(const dir of dirs){const found=await collectFiles(dir,200,signal);if(found.length===200)limited=true;for(const file of found)files.add(file);}
+  let failed=0;
+  for(const file of files){signal?.throwIfAborted();if(file===parent.file)continue;
+    try{const row=await readLocatedThread(file,parent.sourceId);if(row.parentId===parent.id)threads.set(threadKey(row),row);}catch{failed++;}
+  }
+  return {limited,failed,note:'按需检查主线程所在日期与当前日期目录及已知子代理；未改变的文件复用元数据缓存，不代表全历史完整发现。'};
 }
 export function getThread(id: string, sourceId?: string) {
   const candidates=[...threads.values()].filter(t=>t.id===id&&(!sourceId||t.sourceId===sourceId));

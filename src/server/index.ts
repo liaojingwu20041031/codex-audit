@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { registerPrivateTools } from './tools';
 
-const server = new McpServer({ name: 'codex-audit', version: '0.1.2' });
+const server = new McpServer({ name: 'codex-audit', version: '0.2.0' });
 const uri = 'ui://codex-audit/panel.html';
 registerAppTool(server, 'open_audit', {
   title: 'Codex 独立科研与工程审核',

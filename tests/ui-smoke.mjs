@@ -50,7 +50,7 @@ try {
       if(req.url==='/panel'){res.setHeader('Content-Type','text/html');res.end(panel);return;}
       if(req.method==='POST'){
         const chunks=[];for await(const part of req)chunks.push(part);const data=JSON.parse(Buffer.concat(chunks).toString());res.setHeader('Content-Type','application/json');
-        if(req.url.endsWith('CreateConversation')) {apiMessages.push(data);res.end(JSON.stringify({conversation:{id:'synthetic-api-review'}}));return;}
+        if(req.url.endsWith('CreateConversation')) {apiMessages.push(data);res.end(JSON.stringify({conversation:{id:'synthetic-api-review'+(apiMessages.length===1?'':'-'+apiMessages.length)}}));return;}
         if(req.url.endsWith('GetConversation')){res.end(JSON.stringify({conversation:{id:data.conversationId}}));return;}
         if(req.url==='/agentapi-send'){deliveries.push(data);res.end('{}');return;}
         if(req.url==='/message'){messages.push(data);res.end(JSON.stringify({_meta:{'com.google.antigravity/message':{conversationId:'synthetic-native-review'}}}));return;}
@@ -86,13 +86,13 @@ try {
   await page.screenshot({path:path.join(captures,'09-subagents.png'),fullPage:true});
   assert.equal(messages.length+apiMessages.length+deliveries.length,0);assert.equal(calls.includes('audit_start'),false,'挂载和显示定稿状态不创建范围');assert.ok(calls.includes('audit_get_proposal'));assert.equal(calls.includes('read_codex_thread'),false);assert.equal(calls.includes('read_project_diff'),false);
   assert.equal(await frame.locator('.mode-card').count(),2);
-  await frame.locator('.more-options summary').click();await frame.getByRole('checkbox',{name:'本次重读全量',exact:true}).check();await frame.getByRole('checkbox',{name:/本次明确新建替代会话/}).check();
+  await frame.locator('.more-options summary').click();await frame.getByRole('checkbox',{name:'本次重读全量',exact:true}).check();
   for(const mode of ['进展审核','探索创新']) {
     await frame.getByRole('button',{name:new RegExp('^'+mode)}).click();
     await frame.getByLabel('人工意见与想法').fill('人工判断：先核对单位。\n补充约束：保留 GPU 保护。\n创新设想：检验归一化表达。');
     await frame.getByRole('button',{name:'开始独立审核',exact:true}).click();
     await frame.getByText(/已发送到专属审核会话/).waitFor();
-    assert.equal(await frame.getByRole('dialog').count(),0);assert.equal(await frame.getByRole('checkbox',{name:'本次重读全量',exact:true}).isChecked(),false);assert.equal(await frame.getByRole('checkbox',{name:/本次明确新建替代会话/}).isChecked(),false);
+    assert.equal(await frame.getByRole('dialog').count(),0);assert.equal(await frame.getByRole('checkbox',{name:'本次重读全量',exact:true}).isChecked(),false);
   }
   assert.equal(messages.length,0,'不能用当前任意聊天 ui/message');assert.equal(apiMessages.length,1);assert.equal(deliveries.length,1);assert.equal(deliveries[0].id,'synthetic-api-review');
   assert.ok(toolArguments.filter(x=>x.name==='audit_start').every(x=>x.arguments.focusChildren.includes('synthetic-child')));
@@ -102,10 +102,10 @@ try {
   assert.equal(await frame.locator('#workspace').inputValue(),'','成功消费 override 后清空');
   assert.equal(await frame.locator('.project-title strong').innerText(),'alternate-project');assert.ok((await frame.locator('.thread-card.selected .thread-meta').innerText()).includes('alternate-project'));
   assert.ok((await frame.locator('.project-bar').innerText()).includes('任务工程已确认'));assert.equal(await frame.locator('.candidate-list').count(),0,'旧候选移除');assert.ok(!(await frame.locator('.project-details').textContent()).includes('HEAD'),'旧Git说明不能残留');
-  const overrideId=deliveries.at(-1).text.match(/审核 ID：([^；]+)/)[1];
+  const overrideId=deliveries.at(-1).text.match(/reviewId：([^；]+)/)[1];
   const overrideProject=await client.callTool({name:'read_project_diff',arguments:{auditId:overrideId,files:['plan.md']}});
   assert.equal(overrideProject._meta.audit.workspace,await realpath(alternate));assert.ok(JSON.stringify(overrideProject).includes('只属于更正后工程'));
-  assert.ok(deliveries.at(-1).text.includes('本次重读全量'),'更正工程不能沿用旧基线');
+  assert.ok(deliveries.at(-1).text.includes('当前背景')||deliveries.at(-1).text.includes('重读全量'),'更正工程不能沿用旧基线');
   const beforeFailure=apiMessages.length+deliveries.length;
   await frame.locator('#workspace').fill(path.join(temp,'missing-project'));await frame.getByRole('button',{name:'开始独立审核',exact:true}).click();await frame.getByRole('alert').filter({hasText:'未回退到旧工程'}).waitFor();assert.equal(apiMessages.length+deliveries.length,beforeFailure);
   assert.equal(await frame.locator('#workspace').inputValue(),path.join(temp,'missing-project'),'失败保留输入');
@@ -116,7 +116,7 @@ try {
   const mainWidth=await frame.locator('main').evaluate(x=>x.getBoundingClientRect().width);assert.ok(mainWidth>900,'宽屏利用宿主区域');
   // Candidate status is read-only; edits and opinion updates are saved explicitly.
   await client.callTool({name:'submit_audit_proposal',arguments:{auditId:overrideId,text:'待核验问题：plan.md:1 的单位约束。\n创新假设：归一化可以降低误差。'}});
-  await frame.getByLabel('刷新定稿状态').click();await frame.getByText(/候选 v1/).waitFor();
+  await frame.getByLabel('刷新定稿状态').click();await frame.getByText(/草案 v1/).waitFor();
   // No text/opinion edit: a changed project must still allow rebuilding local scope.
   const currentProposal=await client.callTool({name:'audit_get_proposal',arguments:{threadId:'synthetic-main',sourceId:'local-0'}});
   await frame.getByLabel('人工意见与想法').fill(currentProposal._meta.audit.proposal.opinion);
@@ -155,7 +155,7 @@ try {
   await frame.getByLabel('刷新候选',{exact:true}).click();await frame.getByRole('alertdialog',{name:'保护未保存修订'}).waitFor();await frame.getByRole('button',{name:'保留修改',exact:true}).click();assert.equal(await editor.inputValue(),'人工未保存的正文，不可被刷新覆盖。');
   await frame.getByLabel('关闭定稿').click();await frame.getByRole('alertdialog').waitFor();await frame.getByRole('button',{name:'保留修改',exact:true}).click();assert.equal(await editor.inputValue(),'人工未保存的正文，不可被刷新覆盖。');
   await frame.getByLabel('刷新候选',{exact:true}).click();await frame.getByRole('button',{name:'放弃修改并刷新'}).click();await editor.waitFor();assert.equal(await editor.inputValue(),'服务器更新的讨论候选。');
-  await editor.fill('修订：先核验文件证据、反例和最小实验。');await editor.press('Control+s');await frame.getByText(/本地修订已保存/).waitFor();assert.equal(await frame.getByRole('tab',{name:'编辑提案'}).getAttribute('aria-selected'),'true');
+  await editor.fill('修订：先核验文件证据、反例和最小实验。');await frame.locator('.draft-toolbar button:enabled').filter({hasText:'保存修订'}).waitFor();await editor.press('Control+s');await frame.getByText(/本地修订已保存/).waitFor();assert.equal(await frame.getByRole('tab',{name:'编辑提案'}).getAttribute('aria-selected'),'true');
   assert.ok((await editor.boundingBox()).width>900,'宽屏编辑器应占满正文宽度');await page.screenshot({path:path.join(captures,'10-proposal-wide.png'),fullPage:true});
   await frame.getByRole('button',{name:/^下一步：选择 GPT 侧聊/}).click();await frame.getByRole('tabpanel',{name:'核对发送全文'}).waitFor();assert.equal(fake.state.messages.length,0,'下一步不能直接发送');
   await frame.getByRole('radio',{name:/合成 GPT 侧聊 2/}).check();await frame.getByLabel('最终待发送全文').getAttribute('readonly');
@@ -165,8 +165,15 @@ try {
   assert.equal(apiMessages.length+deliveries.length,beforeFailure);assert.equal(fake.state.messages.length,0);
   state='forward-preflight';await frame.getByRole('button',{name:'确认并转发给 GPT 侧聊'}).click();await frame.getByRole('alert').filter({hasText:'合成侧聊前置故障'}).waitFor();state='normal';await confirm.check();assert.ok(await frame.getByRole('button',{name:'确认并转发给 GPT 侧聊'}).isEnabled());await frame.getByRole('button',{name:'确认并转发给 GPT 侧聊'}).click();await frame.getByText(/已转发到 GPT 来源聊天/).waitFor();assert.equal(fake.state.messages.length,1);assert.equal(fake.state.messages[0].threadId,'22222222-2222-4222-8222-222222222222');assert.equal(fake.state.messages[0].prompt,preview);
   await frame.getByRole('tab',{name:'编辑提案'}).click();await editor.fill('再次改稿');assert.equal(await frame.getByRole('dialog').getByRole('checkbox').isChecked(),false);await frame.getByLabel('关闭定稿').click();await frame.getByRole('button',{name:'放弃修改并关闭'}).click();assert.equal(await frame.getByRole('dialog').count(),0);
-  frame=await open('dark',360);await loaded(frame);await frame.getByRole('button',{name:'打开定稿与转发'}).click();await frame.getByRole('dialog').waitFor();await page.screenshot({path:path.join(captures,'11-proposal-dark-narrow.png'),fullPage:true});await frame.getByRole('button',{name:'还原上次保存'}).click();await frame.getByRole('tab',{name:'核对发送全文'}).click();await frame.getByRole('radio',{name:/合成 GPT 侧聊 2/}).check();await frame.getByLabel('最终待发送全文').waitFor();assert.ok((await frame.locator('.target-choice >span').first().boundingBox()).width>150,'窄栏目标摘要不能被单选框挤走');await page.screenshot({path:path.join(captures,'15-preview-dark-narrow.png'),fullPage:true});
+  frame=await open('dark',360);await loaded(frame);await frame.getByRole('button',{name:'打开定稿与转发'}).click();await frame.getByRole('dialog').waitFor();await page.screenshot({path:path.join(captures,'11-proposal-dark-narrow.png'),fullPage:true});assert.ok(await frame.getByRole('button',{name:'还原上次保存'}).isDisabled(),'重开面板直接保留已保存的正文和意见');await frame.getByRole('tab',{name:'核对发送全文'}).click();assert.ok(await frame.getByRole('radio',{name:/合成 GPT 侧聊 2/}).isChecked());assert.ok(await frame.getByRole('radio',{name:/合成 GPT 侧聊 2/}).isDisabled(),'已发送版本保留目标与防重状态');await frame.getByLabel('最终待发送全文').waitFor();assert.ok((await frame.locator('.target-choice >span').first().boundingBox()).width>150,'窄栏目标摘要不能被单选框挤走');await page.screenshot({path:path.join(captures,'15-preview-dark-narrow.png'),fullPage:true});
   geometry=await page.frames()[1].evaluate(()=>({body:document.querySelector('dialog').scrollWidth,window:document.querySelector('dialog').clientWidth}));assert.ok(geometry.body<=geometry.window,JSON.stringify(geometry));
+  await frame.getByLabel('关闭定稿').click();
+  const previousRoute=(await client.callTool({name:'audit_status',arguments:{}}))._meta.audit.settings.reviewSessions['local-0|synthetic-main'];
+  const previousDraft=(await client.callTool({name:'audit_get_proposal',arguments:{threadId:'synthetic-main',sourceId:'local-0',reviewId:previousRoute.reviewId}}))._meta.audit.proposal;
+  await frame.getByRole('button',{name:'新建独立审核会话'}).click();await frame.getByText(/已发送到专属审核会话/).waitFor();
+  const newRoute=(await client.callTool({name:'audit_status',arguments:{}}))._meta.audit.settings.reviewSessions['local-0|synthetic-main'];assert.notEqual(newRoute.reviewId,previousRoute.reviewId);assert.notEqual(newRoute.conversationId,previousRoute.conversationId);
+  await frame.getByLabel('选择审核会话').selectOption(previousRoute.reviewId);await frame.getByRole('button',{name:'打开定稿与转发'}).click();assert.equal(await frame.getByLabel('编辑候选定稿').inputValue(),previousDraft.body);await frame.getByLabel('关闭定稿').click();
+  await page.setViewportSize({width:440,height:1100});await page.screenshot({path:path.join(captures,'19-review-sessions.png'),fullPage:true});
   frame=await open('light',440);await loaded(frame);state='dispatch-preflight';await frame.getByRole('button',{name:'开始独立审核',exact:true}).click();await frame.getByRole('alert').filter({hasText:'合成发送状态故障'}).waitFor();assert.ok(await frame.getByRole('button',{name:'开始独立审核',exact:true}).isEnabled());const preflightId=toolArguments.filter(x=>x.name==='audit_dispatch').at(-1).arguments.auditId;
   state='dispatch-unknown';await frame.getByRole('button',{name:'开始独立审核',exact:true}).click();await frame.getByRole('alert').filter({hasText:'合成发送状态故障'}).waitFor();assert.equal(toolArguments.filter(x=>x.name==='audit_dispatch').at(-1).arguments.auditId,preflightId,'前置失败重试复用范围');assert.ok(await frame.getByRole('button',{name:/已尝试提交/}).isDisabled());await frame.getByLabel('人工意见与想法').fill('修改意见不能绕过送达未知锁');assert.ok(await frame.getByRole('button',{name:/已尝试提交/}).isDisabled());
   state='offline';frame=await open('light',440,true);await frame.getByText(/官方会话接口未连接/).waitFor();assert.ok(await frame.getByRole('button',{name:'开始独立审核',exact:true}).isDisabled());

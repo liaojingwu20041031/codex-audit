@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "codex-audit",
   "displayName": "Codex 独立科研与工程审核",
-  "version": "0.1.2",
-  "description": "选择 Codex 主线程与工程，Gemini 按需独立取证。用户确认版本及 GPT 侧聊目标后转发，GPT 核验成立部分直接下发明确主线程执行。",
+  "version": "0.2.0",
+  "description": "一次关联 Codex 主线程，后续在原生聊天持续审核、讨论创新与定稿。同一主线程可有多个独立审核会话，草案重启不丢；用户确认后交 GPT 侧聊核验。",
   "logo": "assets/icon.png",
   "author": {
     "name": "Codex Audit contributors"

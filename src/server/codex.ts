@@ -2,7 +2,7 @@ import net from 'node:net';
 import {readdir} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {getAudit} from './audit';
-import {getThread} from './sessions';
+import {getThread,proposalDelivery,saveProposalDelivery} from './sessions';
 import {scanRecords,visibleRecord} from './jsonl';
 import {redact} from './privacy';
 import {prepareHandoff,checkHandoff}from'./proposal';
@@ -91,9 +91,10 @@ function selectionFor(auditId:string,targetId:string){const a=getAudit(auditId),
 export async function previewSidechat(auditId:string,targetId:string,version:number,text:string){selectionFor(auditId,targetId);return prepareHandoff(auditId,targetId,version,text);}
 const attempts=new Map<string,DeliveryState>();
 export async function forwardToSidechat(auditId:string,targetId:string,version:number,text:string,previewId:string){
-  let sending=false,key=auditId+'|'+version,locked=false;
+  let sending=false,accepted=false,key=getAudit(auditId).reviewId+'|'+version,locked=false;
   try{
     const {a,selection,target}=selectionFor(auditId,targetId);
+    const previous=await proposalDelivery(a.reviewId,version);if(previous)throw Object.assign(new Error(previous.state==='sent'?'此版本已转发，请在目标侧聊查看，不重复发送。':'此版本上次送达未知，请先核对目标侧聊，不重复发送。'),{deliveryState:previous.state});
     if(attempts.has(key))throw Object.assign(new Error('此版本正在发送或已尝试发送，请检查目标侧聊，未重复转发。'),{deliveryState:attempts.get(key)});
     if(target.association==='attached'&&!(await listAttachedSidechats(a.threadId)).threads.some(t=>t.id===targetId))throw new Error('目标已不在当前主线程的关联侧聊中，请刷新目标后重新确认；未发送。');
     const current=JSON.parse(await appTool(selection.pipe,a.threadId,'read_thread',{threadId:targetId,includeTurns:false}));
@@ -101,8 +102,8 @@ export async function forwardToSidechat(auditId:string,targetId:string,version:n
     await checkHandoff(previewId,auditId,targetId,version,text);
     if(attempts.has(key))throw Object.assign(new Error('此版本正在发送或已尝试发送，未重复转发。'),{deliveryState:attempts.get(key)});
     while(attempts.size>=60)attempts.delete(attempts.keys().next().value!);attempts.set(key,'unknown');locked=true;
-    sending=true;
-    const reply=await appTool(selection.pipe,a.threadId,'send_message_to_thread',{threadId:targetId,prompt:text});attempts.set(key,'sent');
+    await saveProposalDelivery(a.reviewId,version,'unknown',targetId);sending=true;
+    const reply=await appTool(selection.pipe,a.threadId,'send_message_to_thread',{threadId:targetId,prompt:text});accepted=true;attempts.set(key,'sent');await saveProposalDelivery(a.reviewId,version,'sent',targetId);
     return {sent:true,deliveryState:'sent',targetThreadId:targetId,title:target.title,version,reply:redact(reply).text.slice(0,1000)};
-  }catch(e){const deliveryState=(e as {deliveryState?:DeliveryState}).deliveryState??(sending&&(e as {requestWritten?:boolean}).requestWritten!==false?'unknown':'not-sent');if(locked&&deliveryState==='not-sent')attempts.delete(key);throw Object.assign(e instanceof Error?e:new Error('转发失败。'),{deliveryState});}
+  }catch(e){const deliveryState=(e as {deliveryState?:DeliveryState}).deliveryState??(accepted?'sent':sending&&(e as {requestWritten?:boolean}).requestWritten!==false?'unknown':'not-sent');if(locked&&deliveryState==='not-sent'){attempts.delete(key);await saveProposalDelivery(getAudit(auditId).reviewId,version,undefined,targetId);}throw Object.assign(e instanceof Error?e:new Error('转发失败。'),{deliveryState});}
 }

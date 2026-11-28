@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { command } from './commands';
 import { getAudit, markSent,fullReview } from './audit';
-import { reviewSession,saveReviewSession } from './sessions';
+import { reviewSession,saveReviewSession,reviewContext,saveReviewContext } from './sessions';
 import {threadKey}from'../shared';
 
 type Connection={address:string;token:string};
@@ -49,10 +49,12 @@ export async function dispatchAudit(id: string) {
   routing.add(key);a.dispatching=true;let sending=false,accepted=false;
   try {
     const c=await hostConnection();if(!c)throw new Error('未连接到运行中的 Antigravity，请打开客户端。');
-    let session=await reviewSession(key);
-    if(session?.uncertain&&!a.replaceSession)throw Object.assign(new Error('上次新建会话的送达状态不确定。请先检查 Antigravity 列表；确认后在更多选项明确选择新建替代会话，未自动重复创建。'),{deliveryState:'unknown'});
+    const bound=await reviewContext(a.reviewId);
+    let session=bound?{reviewId:bound.id,conversationId:bound.conversationId,title:bound.title,projectRoot:bound.projectRoot,uncertain:bound.uncertain}:await reviewSession(key);
+    const saveSession=async(value:NonNullable<typeof session>)=>{const context=await reviewContext(a.reviewId);if(!context)throw new Error('持续关联无法读取，未切换到其他会话。');await saveReviewContext({...context,...value,updatedAt:new Date().toISOString()});await saveReviewSession(key,{...value,reviewId:a.reviewId});};
+    if(session?.uncertain&&!a.replaceSession)throw Object.assign(new Error('上次新建会话的送达状态不确定。请先检查 Antigravity 列表；确认后点击“新建独立审核会话”，未自动重复创建。'),{deliveryState:'unknown'});
     if(session?.conversationId&&!a.replaceSession){
-      if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,149}$/.test(session.conversationId))throw new Error('保存的审核会话 ID 无效，请明确选择新建替代会话。');
+      if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,149}$/.test(session.conversationId))throw new Error('保存的审核会话 ID 无效，请明确新建独立审核会话。');
       try{const data=await rpc(c,'GetConversation',{conversationId:session.conversationId});if((data.conversation?.id??data.id)!==session.conversationId)throw new Error('宿主未确认映射会话身份，未发往其他会话。');}
       catch(e){if((e as {status?:number}).status===404){session=undefined;fullReview(id,'原专属审核会话已明确不存在，本次新建替代会话并重读全量。');}else throw e;}
     }else session=undefined;
@@ -65,24 +67,24 @@ export async function dispatchAudit(id: string) {
       });
       if(reply.text.trim()){const body=JSON.parse(reply.text);if(body.error||body.isError)throw new Error('官方 Agent API 未接受指定会话续发。');}
       accepted=true;
-      session={...session,projectRoot:a.projectRoot};await saveReviewSession(key,session);
+      session={...session,projectRoot:a.projectRoot};await saveSession(session);
     } else {
-      fullReview(id,a.replaceSession?'用户明确新建替代会话，本次重读全量。':a.baselineNote);
+      fullReview(id,a.replaceSession?'用户主动新建独立审核会话，本次重读全量。':a.baselineNote);
       const title=`Codex 审核 · ${a.title.slice(0,60)}`;
-      await saveReviewSession(key,{title,projectRoot:a.projectRoot,uncertain:true});
+      await saveSession({reviewId:a.reviewId,title,projectRoot:a.projectRoot,conversationId:undefined,uncertain:true});
       a.attempted=true;sending=true;
       const r=await rpc(c,'CreateConversation',{title:`Codex 审核 · ${a.title.slice(0,60)}`,model:'pro',prompt:[{text:a.prompt}]});
       const conversationId=r.conversation?.id;
       if(typeof conversationId!=='string'||!conversationId) throw new Error('宿主没有返回审核会话 ID，请检查对话列表，避免重复发送。');
       accepted=true;
-      session={conversationId,title,projectRoot:a.projectRoot};await saveReviewSession(key,session);
+      session={reviewId:a.reviewId,conversationId,title,projectRoot:a.projectRoot,uncertain:false};await saveSession(session);
     }
     a.reviewSession=session;return await markSent(id,session.conversationId);
   } catch(e) {
     const beforeLaunch=['ENOENT','EACCES'].includes((e as {code?:string}).code??'');
     const deliveryState=(e as {deliveryState?:string}).deliveryState??(accepted?'sent':sending&&!beforeLaunch?'unknown':'not-sent');
     if(deliveryState==='not-sent')a.attempted=false;
-    if(deliveryState==='unknown'&&sending){try{const session=await reviewSession(key);if(session?.conversationId)await saveReviewSession(key,{...session,uncertain:true});}catch{throw Object.assign(new Error('送达未知，且未能保存防重发状态；请先核对目标会话，未自动重发。'),{deliveryState:'unknown'});}}
+    if(deliveryState==='unknown'&&sending){try{const bound=await reviewContext(a.reviewId);if(bound)await saveReviewContext({...bound,uncertain:true});const session=await reviewSession(key);if(session?.reviewId===a.reviewId)await saveReviewSession(key,{...session,uncertain:true});}catch{throw Object.assign(new Error('送达未知，且未能保存防重发状态；请先核对目标会话，未自动重发。'),{deliveryState:'unknown'});}}
     throw Object.assign(new Error(`${e instanceof Error?e.message:'未能确认审核是否送达。'} ${deliveryState==='not-sent'?'前置检查未通过，确定未发送；修正后可再次点击。':deliveryState==='sent'?'消息已被宿主接受，后续本地记录失败；不要重复提交。':'请先检查目标会话；送达未确认时不会自动重发。'}`),{deliveryState});
   }
   finally {a.dispatching=false;routing.delete(key);}
