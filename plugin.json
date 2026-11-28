@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "codex-audit",
   "displayName": "Codex 独立科研与工程审核",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "选择 Codex 主线程与工程，Gemini 按需独立取证。用户确认版本及 GPT 侧聊目标后转发，GPT 核验成立部分直接下发明确主线程执行。",
   "logo": "assets/icon.png",
   "author": {

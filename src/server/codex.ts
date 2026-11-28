@@ -5,7 +5,7 @@ import {getAudit} from './audit';
 import {getThread} from './sessions';
 import {scanRecords,visibleRecord} from './jsonl';
 import {redact} from './privacy';
-import {prepareHandoff,checkHandoff,recordHandoff}from'./proposal';
+import {prepareHandoff,checkHandoff}from'./proposal';
 import {isoTime,type DeliveryState}from'../shared';
 import {listAttachedSidechats}from'./attached';
 
@@ -98,10 +98,10 @@ export async function forwardToSidechat(auditId:string,targetId:string,version:n
     if(target.association==='attached'&&!(await listAttachedSidechats(a.threadId)).threads.some(t=>t.id===targetId))throw new Error('目标已不在当前主线程的关联侧聊中，请刷新目标后重新确认；未发送。');
     const current=JSON.parse(await appTool(selection.pipe,a.threadId,'read_thread',{threadId:targetId,includeTurns:false}));
     if(current.thread?.id!==targetId||current.thread.hostId!=='local')throw new Error('目标聊天身份变化，未发送。');
-    const preview=await checkHandoff(previewId,auditId,targetId,version,text);
+    await checkHandoff(previewId,auditId,targetId,version,text);
     if(attempts.has(key))throw Object.assign(new Error('此版本正在发送或已尝试发送，未重复转发。'),{deliveryState:attempts.get(key)});
     while(attempts.size>=60)attempts.delete(attempts.keys().next().value!);attempts.set(key,'unknown');locked=true;
-    await recordHandoff(preview);sending=true;
+    sending=true;
     const reply=await appTool(selection.pipe,a.threadId,'send_message_to_thread',{threadId:targetId,prompt:text});attempts.set(key,'sent');
     return {sent:true,deliveryState:'sent',targetThreadId:targetId,title:target.title,version,reply:redact(reply).text.slice(0,1000)};
   }catch(e){const deliveryState=(e as {deliveryState?:DeliveryState}).deliveryState??(sending&&(e as {requestWritten?:boolean}).requestWritten!==false?'unknown':'not-sent');if(locked&&deliveryState==='not-sent')attempts.delete(key);throw Object.assign(e instanceof Error?e:new Error('转发失败。'),{deliveryState});}
