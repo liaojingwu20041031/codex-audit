@@ -17,7 +17,7 @@ Codex Audit 是 Antigravity 的原生中文审核侧栏。选择正在关注的 
 
 ## 快速安装
 
-1. 在 [Releases](https://github.com/liaojingwu20041031/codex-audit/releases/latest) 下载 `codex-audit-v0.1.1-windows.zip`。
+1. 在 [Releases](https://github.com/liaojingwu20041031/codex-audit/releases/latest) 下载 `codex-audit-v0.1.2-windows.zip`。
 2. 解压，打开 `codex-audit` 文件夹，双击 **`安装.cmd`**。
 3. 在 Antigravity 的插件入口打开 **Codex 独立科研与工程审核**。更新已有安装后，请重新打开面板。
 

@@ -2,6 +2,7 @@ import {test}from'node:test';import assert from'node:assert/strict';
 import {mkdtemp,mkdir,writeFile,rm}from'node:fs/promises';import os from'node:os';import path from'node:path';
 import {Client}from'@modelcontextprotocol/sdk/client/index.js';import {StdioClientTransport}from'@modelcontextprotocol/sdk/client/stdio.js';
 import {fakeCodex}from'./codex-host.mjs';
+import {selectDesktopCodexExecutable}from'../src/server/attached';
 
 test('无需历史转交：按主线程关联发现新侧聊，重开后更新，发送前再核对归属',async()=>{
   const root=await mkdtemp(path.join(os.tmpdir(),'audit-attached-')),fake=await fakeCodex(),client=new Client({name:'antigravity-attached-test',version:'test'},{capabilities:{extensions:{'io.modelcontextprotocol/ui':{mimeTypes:['text/html;profile=mcp-app']},'com.google.antigravity/ui':{entrypoints:['aux_pane']}}}});
@@ -22,4 +23,18 @@ test('无需历史转交：按主线程关联发现新侧聊，重开后更新�
     await set([{id:ids[1],attachedToThreadId:'other'}]);const stale=await client.callTool({name:'audit_forward',arguments:args});assert.equal(stale.isError,true);assert.equal((stale._meta as any).audit.deliveryState,'not-sent');assert.equal(fake.state.messages.length,0);
     await set([{id:ids[1],attachedToThreadId:'main'}]);await call('audit_forward',args);assert.equal(fake.state.messages.length,1);assert.equal(fake.state.messages[0].threadId,ids[1]);assert.equal(fake.state.messages[0].prompt,preview.text);
   }finally{await client.close();await fake.close();await rm(root,{recursive:true,force:true});}
+});
+
+
+test('桌面 CLI 定位：VS Code 同时运行不产生歧义，不使用扩展或查询子进程冒充桌面后端',()=>{
+  const desktop={ExecutablePath:'C:\\Apps\\Codex\\resources\\codex.exe',ParentExecutablePath:'C:\\Apps\\Codex\\ChatGPT.exe'};
+  const extension={ExecutablePath:'C:\\Editors\\extensions\\openai.chatgpt\\bin\\codex.exe',ParentExecutablePath:'C:\\Editors\\Code.exe'};
+  const query={...desktop,ParentExecutablePath:'C:\\Tools\\node.exe'};
+  assert.equal(selectDesktopCodexExecutable([extension,desktop,query]),path.win32.normalize(desktop.ExecutablePath));
+  assert.equal(selectDesktopCodexExecutable([desktop,{ExecutablePath:desktop.ExecutablePath.toLowerCase(),ParentExecutablePath:desktop.ParentExecutablePath.toLowerCase()}]).toLowerCase(),path.win32.normalize(desktop.ExecutablePath).toLowerCase());
+  assert.throws(()=>selectDesktopCodexExecutable([extension,query]),/没有识别到运行中的 Codex 桌面后端/);
+  assert.throws(()=>selectDesktopCodexExecutable([{...desktop,ParentExecutablePath:'C:\\Other\\ChatGPT.exe'}]),/没有识别到/);
+  assert.throws(()=>selectDesktopCodexExecutable([desktop,{ExecutablePath:'D:\\Apps\\Codex\\resources\\codex.exe',ParentExecutablePath:'D:\\Apps\\Codex\\Codex.exe'}]),/多个不同安装位置/);
+  assert.throws(()=>selectDesktopCodexExecutable(null),/没有识别到/);
+  assert.throws(()=>selectDesktopCodexExecutable([{ExecutablePath:42},{}]),/没有识别到/);
 });

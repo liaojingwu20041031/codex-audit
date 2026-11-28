@@ -5,13 +5,24 @@ import {command} from './commands';
 import {isoTime} from '../shared';
 
 type Attached={id:string;title:string;updatedAt?:string;parentId:string};
+export function selectDesktopCodexExecutable(value:unknown){
+  const rows=Array.isArray(value)?value:value?[value]:[],desktop=new Map<string,string>();
+  for(const row of rows){
+    const exe=row?.ExecutablePath,parent=row?.ParentExecutablePath;
+    if(typeof exe!=='string'||typeof parent!=='string'||!path.win32.isAbsolute(exe)||!path.win32.isAbsolute(parent))continue;
+    const file=path.win32.normalize(exe),host=path.win32.normalize(parent);
+    if(path.win32.basename(file).toLowerCase()!=='codex.exe'||path.win32.basename(path.win32.dirname(file)).toLowerCase()!=='resources')continue;
+    if(!/^(?:ChatGPT|Codex)\.exe$/i.test(path.win32.basename(host))||path.win32.dirname(host).toLowerCase()!==path.win32.dirname(path.win32.dirname(file)).toLowerCase())continue;
+    desktop.set(file.toLowerCase(),file);
+  }
+  if(desktop.size!==1)throw new Error(desktop.size?'检测到多个不同安装位置的 Codex 桌面后端，请关闭多余的桌面客户端后刷新目标。':'没有识别到运行中的 Codex 桌面后端，请打开桌面版后刷新目标；VS Code 扩展不作为桌面侧聊来源。');
+  return desktop.values().next().value!;
+}
 async function codexExecutable(){
   if(process.env.CODEX_AUDIT_CODEX_EXE){const exe=process.env.CODEX_AUDIT_CODEX_EXE;if(!path.isAbsolute(exe))throw new Error('Codex 可执行文件必须使用绝对路径。');await access(exe);return exe;}
   if(process.platform!=='win32')throw new Error('当前环境需配置 CODEX_AUDIT_CODEX_EXE 以查询关联侧聊。');
-  const result=await command('powershell.exe',['-NoProfile','-NonInteractive','-Command',`@(Get-CimInstance Win32_Process -Filter "Name = 'codex.exe'" | Where-Object { $_.CommandLine -match '(?:^|\\s)app-server(?:\\s|$)' } | Select-Object -ExpandProperty ExecutablePath -Unique) | ConvertTo-Json -Compress`],{timeout:3000,max:8192});
-  const value=JSON.parse(result.text||'[]'),paths=typeof value==='string'?[value]:value;
-  if(!Array.isArray(paths)||paths.length!==1||typeof paths[0]!=='string'||!path.isAbsolute(paths[0]))throw new Error('未能唯一确定当前 Codex 桌面客户端的 CLI，请打开 Codex 后刷新目标。');
-  await access(paths[0]);return paths[0];
+  const result=await command('powershell.exe',['-NoProfile','-NonInteractive','-Command',`$items = @(Get-CimInstance Win32_Process -Filter "Name = 'codex.exe' OR Name = 'ChatGPT.exe'"); $byId = @{}; foreach ($item in $items) { $byId[$item.ProcessId] = $item }; @($items | Where-Object { $_.Name -ieq 'codex.exe' -and $_.CommandLine -match '(?:^|\\s)app-server(?:\\s|$)' } | ForEach-Object { @{ ExecutablePath = $_.ExecutablePath; ParentExecutablePath = $byId[$_.ParentProcessId].ExecutablePath } }) | ConvertTo-Json -Compress`],{timeout:3000,max:8192});
+  const exe=selectDesktopCodexExecutable(JSON.parse(result.text||'[]'));await access(exe);return exe;
 }
 
 // Only initialize and metadata-only thread/list are sent; never resume or start a turn.
@@ -46,6 +57,6 @@ export async function listAttachedSidechats(parentId:string){
         if(hasMore&&pages<2)list(response.result.nextCursor);else finish();
       }
     });
-    send('initialize',{clientInfo:{name:'codex-audit-readonly',version:'0.1.1'},capabilities:{experimentalApi:true}},1);
+    send('initialize',{clientInfo:{name:'codex-audit-readonly',version:'0.1.2'},capabilities:{experimentalApi:true}},1);
   });
 }

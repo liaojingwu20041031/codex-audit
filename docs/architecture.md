@@ -34,7 +34,7 @@ Git 查询先判工作树，HEAD 缺失独立处理，仍取 status 和可用变
 
 submit_audit_proposal 是修改插件内存的模型工具，只保存候选与版本。UI 保存修订后预览最终全文；audit_confirm_export 核对相同 auditId、版本、全文和工程，只返回供剪贴板复制的文本，sent=false。新增 UI 专用 audit_sidechats 与 audit_forward，经用户定稿及目标确认才发送；模型只能保存候选，不能发送。
 
-本机匹配的 Codex CLI 0.171.0-alpha.13.2 的 schema 包含 thread/list 的 attachedToThreadId 及同名明确父关系字段。旧控制 socket 的只读探测超时，未修改配置、开启远程控制或重启 daemon。当前按需启动匹配桌面版本的官方 App Server，固定只发送 initialize、initialized 与带父关系过滤的元数据 thread/list，有限分页后退出；不 resume、创建线程或启动 turn。优先使用直接关联；只有未取得直接关联时才扫描历史宿主委派作兼容。再通过运行中桌面 App Tools 命名管道核对可读目标并指定发送；多客户端归属不明时拒绝。发送前再次核对关联，唯一目标自动选中但不自动确认或发送。真实人工确认、接收、凭据与双哈希核验及回传已有独立测试，见acceptance.md；不把传输测试当科研质量验收。
+本机匹配的 Codex CLI 0.171.0-alpha.13.2 的 schema 包含 thread/list 的 attachedToThreadId 及同名明确父关系字段。旧控制 socket 的只读探测超时，未修改配置、开启远程控制或重启 daemon。CLI 定位批量读取进程元数据，通过 app-server 的桌面宿主父进程和同安装目录识别桌面后端；VS Code 扩展和插件临时查询进程不参与桌面唯一性判断。当前按需启动匹配桌面版本的官方 App Server，固定只发送 initialize、initialized 与带父关系过滤的元数据 thread/list，有限分页后退出；不 resume、创建线程或启动 turn。优先使用直接关联；只有未取得直接关联时才扫描历史宿主委派作兼容。再通过运行中桌面 App Tools 命名管道核对可读目标并指定发送；多客户端归属不明时拒绝。发送前再次核对关联，唯一目标自动选中但不自动确认或发送。真实人工确认、接收、凭据与双哈希核验及回传已有独立测试，见acceptance.md；不把传输测试当科研质量验收。
 
 布局使用正文滚动区与按实际内容高度的操作区，避免 fixed 底栏遮挡。绑定结果通过单一路径同步，包括说明、候选、Git与基线；消费手填 override 后清空，失败保留。
 
