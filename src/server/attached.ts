@@ -57,6 +57,6 @@ export async function listAttachedSidechats(parentId:string){
         if(hasMore&&pages<2)list(response.result.nextCursor);else finish();
       }
     });
-    send('initialize',{clientInfo:{name:'codex-audit-readonly',version:'0.2.0'},capabilities:{experimentalApi:true}},1);
+    send('initialize',{clientInfo:{name:'codex-audit-readonly',version:'0.2.1'},capabilities:{experimentalApi:true}},1);
   });
 }
