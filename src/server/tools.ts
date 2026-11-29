@@ -7,6 +7,8 @@ import {getProposal,stageProposal,copyHandoff}from'./proposal';
 import {sidechatTargets,forwardToSidechat,previewSidechat}from'./codex';
 import { hostConnection, dispatchAudit } from './host';
 import { redact } from './privacy';
+import {configureAuto,autoStatus,tickAuto,submitAutoReview,rememberAutoFiles}from'./auto';
+import {threadKey}from'../shared';
 
 export function registerPrivateTools(server: McpServer) {
   function tool(name: string, description: string, schema: Record<string, any>, handler: (args: any, signal: AbortSignal) => Promise<unknown> | unknown, appOnly=true, readOnly=true) {
@@ -23,6 +25,10 @@ export function registerPrivateTools(server: McpServer) {
     });
   }
   tool('audit_status','读取面板连接状态。不会调用模型。',{},async()=>({settings:await getSettings(),canDispatch:!!await hostConnection()}));
+  tool('audit_auto_status','读取本主线程自动审核状态、动态倒计时依据与有限最近记录，不发起模型。',{threadId:z.string().min(1).max(100),sourceId:z.string().max(300)},a=>autoStatus(a.threadId,a.sourceId));
+  tool('audit_auto_save','用户保存本任务自动审核间隔及两个独立人工锚点。开启即表达红线内调控授权，GPT侧聊按实际宿主权限亲自下发；暂停不撤回已经发送的消息。',{reviewId:z.string().uuid(),enabled:z.boolean(),intervalMinutes:z.number().positive().max(525600),goal:z.string().max(20000),reviewGuidance:z.string().max(20000).optional(),taskFile:z.string().max(1000).optional(),targetId:z.string().max(100).optional(),pauseOnly:z.boolean().default(false)},a=>configureAuto(a),true,false);
+  tool('audit_auto_now','用户立即发起本任务自动审核，绕过无变化预检和冷却，仍遵守模型实际完成的单飞锁。',{threadId:z.string().min(1).max(100),sourceId:z.string().max(300)},async a=>{await tickAuto(threadKey({id:a.threadId,sourceId:a.sourceId}),true);return autoStatus(a.threadId,a.sourceId);},true,false);
+  tool('submit_auto_review','提交本runId的完整自动审核分析。OK不转GPT；NEED_ACTION由已启用自动审核的本任务通道全文交GPT复核。不要写人工草稿。',{runId:z.string().uuid(),verdict:z.enum(['OK','NEED_ACTION']),analysis:z.string().min(1).max(200000),waitingUntil:z.iso.datetime({offset:true}).optional()},a=>submitAutoReview(a.runId,a.verdict,a.analysis,a.waitingUntil),false,false);
   tool('list_codex_threads','列出 Windows 和已运行 WSL 的最近 Codex 主线程元数据。不会唤醒已停止的发行版；后续取证沿用本审核会话的 reviewId，不要求用户重复打开面板。',{
     refresh:z.boolean().default(false),includeChildren:z.boolean().default(false),
   },async(a,s)=>{const r=await discoverThreads(a.refresh,s);return JSON.parse(JSON.stringify({...r,threads:r.threads.filter(t=>a.includeChildren||!t.subagent).slice(0,100)},(_key,value)=>typeof value==='string'?redact(value).text:value));},false);
@@ -37,7 +43,7 @@ export function registerPrivateTools(server: McpServer) {
   },(a,s)=>readSubagent(a.auditId,a.childId,a.cursor,s,a.direction),false);
   tool('read_project_diff','读取审核线程绑定工作区的 Git HEAD、状态与有界 Diff。需要核对方案、已提交代码或实验日志时，以 files 指定最多 8 个相对文件路径；无 Git 项目仍可读指定文件。不扫描全部源码，拒绝敏感文件与越界。',{
     auditId:z.string().uuid().optional(),reviewId:z.string().uuid().optional(),files:z.array(z.string().max(1000)).max(8).default([]),
-  },(a,s)=>readProject(a.auditId,a.files,s),false);
+  },async(a,s)=>{const result=await readProject(a.auditId,a.files,s);await rememberAutoFiles(a.auditId,a.files);return result;},false);
   tool('continue_codex_review','在本原生聊天中按需开始新一轮取证，恢复持续关联及当前工程，不调用模型、不发送消息。使用首条审核消息里的 reviewId（也兼容旧 auditId），用户无需手输ID；纯数学或方案讨论不必调用。',{auditId:z.string().uuid().optional(),reviewId:z.string().uuid().optional()},a=>publicAudit(getAudit(a.auditId)),false,false);
   tool('audit_reviews','只读列出所选主线程已有的独立审核会话。',{threadId:z.string().min(1).max(100),sourceId:z.string().max(300)},a=>reviewContexts(a.threadId,a.sourceId));
   tool('audit_dispatch','用户点击开始后通过官方接口发起或接续 Gemini 审核。仅发送本次已生成的短指令。',{auditId:z.string().uuid()},a=>dispatchAudit(a.auditId),true,false);

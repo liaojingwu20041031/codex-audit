@@ -86,6 +86,20 @@ try {
   await page.screenshot({path:path.join(captures,'09-subagents.png'),fullPage:true});
   assert.equal(messages.length+apiMessages.length+deliveries.length,0);assert.equal(calls.includes('audit_start'),false,'挂载和显示定稿状态不创建范围');assert.ok(calls.includes('audit_get_proposal'));assert.equal(calls.includes('read_codex_thread'),false);assert.equal(calls.includes('read_project_diff'),false);
   assert.equal(await frame.locator('.mode-card').count(),2);
+  const autoCard=frame.locator('.auto-card');await autoCard.getByRole('button',{name:'目标、注意事项与间隔',exact:true}).click();
+  await autoCard.locator('.auto-anchor').filter({has:frame.locator('summary strong',{hasText:'核心目标与红线'})}).locator('summary').click();
+  await frame.getByLabel('自动审核核心目标',{exact:true}).fill('## 最终目标\n完成合成验证\n## 红线\n不修改原始数据');
+  await autoCard.locator('.auto-anchor').filter({has:frame.locator('summary strong',{hasText:'人工审核注意事项'})}).locator('summary').click();
+  await frame.getByLabel('人工审核注意事项',{exact:true}).fill('优先核对数学和真实实验；允许创新，不反复局部调参。');
+  await autoCard.getByRole('button',{name:'查找对应侧聊',exact:true}).click();await frame.getByLabel('自动审核GPT侧聊',{exact:true}).selectOption(attachedIds[0]);
+  for(const minutes of ['15','45','120']){await frame.getByLabel('自动审核间隔分钟',{exact:true}).fill(minutes);await autoCard.getByRole('button',{name:'保存设置并重新计时',exact:true}).click();await frame.locator('.alert.success').filter({hasText:/自动审核已暂停/}).waitFor();assert.equal(toolArguments.filter(x=>x.name==='audit_auto_save').at(-1).arguments.intervalMinutes,Number(minutes));assert.equal(toolArguments.filter(x=>x.name==='audit_auto_save').at(-1).arguments.reviewGuidance,'优先核对数学和真实实验；允许创新，不反复局部调参。');}
+  await frame.getByRole('switch',{name:'自动审核总开关'}).click();await frame.locator('.alert.success').filter({hasText:/自动审核已开启/}).waitFor();
+  const clock=await frame.getByLabel('自动审核动态计时').textContent();await page.waitForTimeout(1600);assert.notEqual(await frame.getByLabel('自动审核动态计时').textContent(),clock);
+  for(const anchor of await autoCard.locator('.auto-anchor').all())await anchor.locator('summary').click();
+  assert.equal(await autoCard.locator('.auto-anchor').count(),2);assert.equal(await frame.getByLabel('人工审核注意事项',{exact:true}).isVisible(),false,'两个锚点默认折叠，入口保留可见');
+  await autoCard.screenshot({path:path.join(captures,'20-auto-light-440.png')});
+  await frame.getByRole('switch',{name:'自动审核总开关'}).click();await frame.locator('.alert.success').filter({hasText:/自动审核已暂停/}).waitFor();await autoCard.getByRole('button',{name:'目标、注意事项与间隔',exact:true}).click();
+
   await frame.locator('.more-options summary').click();await frame.getByRole('checkbox',{name:'本次重读全量',exact:true}).check();
   for(const mode of ['进展审核','探索创新']) {
     await frame.getByRole('button',{name:new RegExp('^'+mode)}).click();
@@ -177,6 +191,7 @@ try {
   await page.setViewportSize({width:440,height:1100});await page.screenshot({path:path.join(captures,'19-review-sessions.png'),fullPage:true});
   frame=await open('light',440);await loaded(frame);state='dispatch-preflight';await frame.getByRole('button',{name:'开始独立审核',exact:true}).click();await frame.getByRole('alert').filter({hasText:'合成发送状态故障'}).waitFor();assert.ok(await frame.getByRole('button',{name:'开始独立审核',exact:true}).isEnabled());const preflightId=toolArguments.filter(x=>x.name==='audit_dispatch').at(-1).arguments.auditId;
   state='dispatch-unknown';await frame.getByRole('button',{name:'开始独立审核',exact:true}).click();await frame.getByRole('alert').filter({hasText:'合成发送状态故障'}).waitFor();assert.equal(toolArguments.filter(x=>x.name==='audit_dispatch').at(-1).arguments.auditId,preflightId,'前置失败重试复用范围');assert.ok(await frame.getByRole('button',{name:/已尝试提交/}).isDisabled());await frame.getByLabel('人工意见与想法').fill('修改意见不能绕过送达未知锁');assert.ok(await frame.getByRole('button',{name:/已尝试提交/}).isDisabled());
+  state='normal';for(const [theme,width]of [['light',760],['dark',360]]){frame=await open(theme,width);await loaded(frame);await frame.locator('.auto-card').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(captures,`21-auto-${theme}-${width}.png`),fullPage:true});const g=await frame.locator('.auto-card').evaluate(e=>({scroll:e.scrollWidth,width:e.clientWidth}));assert.ok(g.scroll<=g.width+1,JSON.stringify(g));}
   state='offline';frame=await open('light',440,true);await frame.getByText(/官方会话接口未连接/).waitFor();assert.ok(await frame.getByRole('button',{name:'开始独立审核',exact:true}).isDisabled());
   state='empty';frame=await open();await frame.getByText('没有匹配的 Codex 主线程').waitFor();await page.screenshot({path:path.join(captures,'06-empty.png'),fullPage:true});
   state='error';frame=await open();await frame.getByRole('alert').waitFor();await page.screenshot({path:path.join(captures,'07-error.png'),fullPage:true});

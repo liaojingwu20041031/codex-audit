@@ -41,7 +41,7 @@ export async function hostConnection(): Promise<Connection|undefined> {
   }
 }
 const routing=new Set<string>();
-export async function dispatchAudit(id: string) {
+export async function dispatchAudit(id: string,reviewPrompt?:string,canSend:()=>boolean|Promise<boolean>=()=>true) {
   const a=getAudit(id);
   if(a.dispatching||a.submitted||a.attempted) throw Object.assign(new Error('这次审核已尝试提交，请先查看审核会话，避免重复发送。'),{deliveryState:a.submitted?'sent':'unknown'});
   const key=threadKey({id:a.threadId,sourceId:a.sourceId});
@@ -61,8 +61,9 @@ export async function dispatchAudit(id: string) {
     if(session?.conversationId){
       if(session.projectRoot!==a.projectRoot||a.baseline?.conversationId!==session.conversationId)fullReview(id,'工程更正或专属会话基线不匹配，本次重读全量；既有会话历史仍保留。');
       const exe=process.env.ANTIGRAVITY_AGENTAPI_EXE || (process.platform==='win32'?path.join(process.env.LOCALAPPDATA??path.join(os.homedir(),'AppData','Local'),'Programs','antigravity','resources','bin','language_server.exe'):'agentapi');
+      if(!await canSend())throw Object.assign(new Error('自动审核已暂停或目标已修改，未发起旧轮次。'),{deliveryState:'not-sent'});
       a.attempted=true;sending=true;
-      const reply=await command(exe,[...(process.env.ANTIGRAVITY_AGENTAPI_EXE||process.platform==='win32'?['agentapi']:[]),'send-message',session.conversationId,a.prompt],{
+      const reply=await command(exe,[...(process.env.ANTIGRAVITY_AGENTAPI_EXE||process.platform==='win32'?['agentapi']:[]),'send-message',session.conversationId,reviewPrompt??a.prompt],{
         timeout:20000,max:16384,env:{ANTIGRAVITY_LS_ADDRESS:c.address,ANTIGRAVITY_CSRF_TOKEN:c.token},
       });
       if(reply.text.trim()){const body=JSON.parse(reply.text);if(body.error||body.isError)throw new Error('官方 Agent API 未接受指定会话续发。');}
@@ -72,8 +73,9 @@ export async function dispatchAudit(id: string) {
       fullReview(id,a.replaceSession?'用户主动新建独立审核会话，本次重读全量。':a.baselineNote);
       const title=`Codex 审核 · ${a.title.slice(0,60)}`;
       await saveSession({reviewId:a.reviewId,title,projectRoot:a.projectRoot,conversationId:undefined,uncertain:true});
+      if(!await canSend()){await saveSession({reviewId:a.reviewId,title,projectRoot:a.projectRoot,conversationId:undefined,uncertain:false});throw Object.assign(new Error('自动审核已暂停或目标已修改，未创建旧轮次。'),{deliveryState:'not-sent'});}
       a.attempted=true;sending=true;
-      const r=await rpc(c,'CreateConversation',{title:`Codex 审核 · ${a.title.slice(0,60)}`,model:'pro',prompt:[{text:a.prompt}]});
+      const r=await rpc(c,'CreateConversation',{title:`Codex 审核 · ${a.title.slice(0,60)}`,model:'pro',prompt:[{text:reviewPrompt??a.prompt}]});
       const conversationId=r.conversation?.id;
       if(typeof conversationId!=='string'||!conversationId) throw new Error('宿主没有返回审核会话 ID，请检查对话列表，避免重复发送。');
       accepted=true;
@@ -88,4 +90,13 @@ export async function dispatchAudit(id: string) {
     throw Object.assign(new Error(`${e instanceof Error?e.message:'未能确认审核是否送达。'} ${deliveryState==='not-sent'?'前置检查未通过，确定未发送；修正后可再次点击。':deliveryState==='sent'?'消息已被宿主接受，后续本地记录失败；不要重复提交。':'请先检查目标会话；送达未确认时不会自动重发。'}`),{deliveryState});
   }
   finally {a.dispatching=false;routing.delete(key);}
+}
+
+export async function reviewRunState(reviewId:string){
+  const review=await reviewContext(reviewId);if(!review?.conversationId)return {idle:true,exists:false};
+  const c=await hostConnection();if(!c)throw new Error("未连接到运行中的地平线。");
+  const r=await rpc(c,"GetConversation",{conversationId:review.conversationId}),v=r.conversation??r;
+  if(v.id!==review.conversationId)throw new Error("审核会话身份未确认。");
+  const state=v.state?.runState;if(state!=="RUN_STATE_IDLE"&&state!=="RUN_STATE_RUNNING")throw new Error("宿主未返回可识别的模型运行状态，不能认定审核结束。");
+  return {idle:state==="RUN_STATE_IDLE",exists:true};
 }

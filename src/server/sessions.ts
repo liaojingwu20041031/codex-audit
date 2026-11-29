@@ -15,9 +15,10 @@ async function loadSettings(): Promise<Settings> {
   if (!settings) {
     try {
       const v = JSON.parse(await readFile(path.join(stateDirectory, 'settings.json'), 'utf8'));
-      settings = { homes: Array.isArray(v.homes) ? v.homes.filter((x: unknown) => typeof x === 'string') : [], projects: Array.isArray(v.projects) ? v.projects.filter((x: unknown) => typeof x === 'string') : [], recent: Array.isArray(v.recent) ? v.recent.filter((x: unknown) => typeof x === 'string') : [],bindings:v.bindings&&typeof v.bindings==='object'?Object.fromEntries(Object.entries(v.bindings).filter((entry):entry is [string,string]=>typeof entry[1]==='string')):{},baselines:v.baselines&&typeof v.baselines==='object'?v.baselines:{},reviewSessions:v.reviewSessions&&typeof v.reviewSessions==='object'?v.reviewSessions:{},reviews:v.reviews??{},proposals:v.proposals??{},forwardAttempts:v.forwardAttempts??{} };
+      settings = { homes: Array.isArray(v.homes) ? v.homes.filter((x: unknown) => typeof x === 'string') : [], projects: Array.isArray(v.projects) ? v.projects.filter((x: unknown) => typeof x === 'string') : [], recent: Array.isArray(v.recent) ? v.recent.filter((x: unknown) => typeof x === 'string') : [],bindings:v.bindings&&typeof v.bindings==='object'?Object.fromEntries(Object.entries(v.bindings).filter((entry):entry is [string,string]=>typeof entry[1]==='string')):{},baselines:v.baselines&&typeof v.baselines==='object'?v.baselines:{},reviewSessions:v.reviewSessions&&typeof v.reviewSessions==='object'?v.reviewSessions:{},reviews:v.reviews??{},proposals:v.proposals??{},forwardAttempts:v.forwardAttempts??{},autoReviews:v.autoReviews??{} };
     } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('插件设置无法读取，请检查本插件数据目录。'); settings = { homes: [], projects: [], recent: [] }; }
   }
+  for(const c of Object.values(settings.autoReviews??{}))c.reviewGuidance??='';
   return settings;
 }
 let saving=Promise.resolve();

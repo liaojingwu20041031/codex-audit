@@ -51,6 +51,8 @@ test('按需审核：工作区自动绑定、只读工具不串线程、脱敏�
     const c=await client(true),tools=(await c.listTools()).tools;
     for(const name of ['list_codex_threads','read_codex_thread','read_project_diff','read_codex_subagent']) assert.deepEqual((tools.find(t=>t.name===name)?._meta?.ui as any).visibility,['model','app']);
     assert.deepEqual((tools.find(t=>t.name==='audit_dispatch')?._meta?.ui as any).visibility,['app']);
+    assert.deepEqual((tools.find(t=>t.name==='audit_auto_save')?._meta?.ui as any).visibility,['app'],'人工双锚点只通过面板设置');
+    assert.equal(tools.find(t=>t.name==='submit_auto_review')?.inputSchema.properties?.reviewGuidance,undefined,'模型结果工具没有人工锚点入参');
     async function call<T=any>(name:string,args:Record<string,unknown>={}){const r=await c.callTool({name,arguments:args});assert.ok(!r.isError,JSON.stringify(r.content));assert.ok(!JSON.stringify(r).includes(secret));return (r._meta as {audit:T}).audit;}
     const listed=await call('list_codex_threads');assert.equal(listed.threads.filter((t:any)=>t.sourceId==='local-0').length,2);
     const all=await call('list_codex_threads',{includeChildren:true});assert.equal(all.threads.find((t:any)=>t.id==='child-a').parentId,'main-a');
@@ -72,6 +74,8 @@ test('按需审核：工作区自动绑定、只读工具不串线程、脱敏�
     assert.ok(!JSON.stringify(await call('read_codex_thread',{auditId:a.id,historyQuery:'失败路线'})).includes('不应返回的工具调用脚本'));
     const p=await call('read_project_diff',{auditId:a.id,files:['solver.ts','.env','../outside.txt']});
     assert.ok(p.head);assert.ok(p.sections.some((s:any)=>s.id==='git-diff'));assert.ok(!JSON.stringify(p).includes('do_not_read'));assert.ok(p.excluded.includes('.env'));assert.ok(p.excluded.includes('../outside.txt'));
+    const originalSolver=await readFile(path.join(project,'solver.ts'),'utf8');await writeFile(path.join(project,'solver.ts'),'export const lines = 1;\n'+('// synthetic large diff\n'.repeat(1800)));await writeFile(path.join(project,'focus.txt'),'目标文件不能被大Diff挤掉');
+    const focused=await call('read_project_diff',{auditId:a.id,files:['focus.txt']});assert.ok(focused.sections[0].source.startsWith('focus.txt:'));assert.ok(JSON.stringify(focused.sections).includes('目标文件不能被大Diff挤掉'));assert.ok(!focused.omitted.some((s:any)=>s.source.startsWith('focus.txt:')));await writeFile(path.join(project,'solver.ts'),originalSolver);await rm(path.join(project,'focus.txt'));
     assert.equal(await readFile(file,'utf8'),before);
     await appendFile(file,JSON.stringify(msg('刚追加的真实进展','assistant'))+'\n');
     assert.ok(JSON.stringify(await call('read_codex_thread',{auditId:a.id})).includes('刚追加的真实进展'),'按需读取最新进展，不沿用旧快照');

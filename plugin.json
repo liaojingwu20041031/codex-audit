@@ -2,8 +2,8 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "codex-audit",
   "displayName": "Codex 独立科研与工程审核",
-  "version": "0.2.1",
-  "description": "一次关联 Codex 主线程，后续在原生聊天持续审核、讨论创新与定稿。同一主线程可有多个独立审核会话，草案重启不丢；用户确认方案后，由 GPT 校验工程现场并推动执行。",
+  "version": "0.3.0",
+  "description": "原生中文持续审核与自动双核审核：围绕人工核心目标和审核注意事项，Gemini 发散破局，GPT 严密复核、完善方案并亲自调控主线。自定义间隔、动态计时；人工定稿通道独立保留。",
   "logo": "assets/icon.png",
   "author": {
     "name": "Codex Audit contributors"
@@ -18,6 +18,6 @@
   ],
   "suggestedPrompts": [
     "打开 Codex 独立审核侧栏",
-    "介绍进展审核、探索创新与定稿转发流程"
+    "介绍自动审核、人工双锚点与人工定稿流程"
   ]
 }

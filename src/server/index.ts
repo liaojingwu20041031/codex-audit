@@ -4,8 +4,9 @@ import { registerAppResource, registerAppTool, getUiCapability, RESOURCE_MIME_TY
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { registerPrivateTools } from './tools';
+import {startAutoScheduler,stopAutoScheduler}from'./auto';
 
-const server = new McpServer({ name: 'codex-audit', version: '0.2.1' });
+const server = new McpServer({ name: 'codex-audit', version: '0.3.0' });
 const uri = 'ui://codex-audit/panel.html';
 registerAppTool(server, 'open_audit', {
   title: 'Codex 独立科研与工程审核',
@@ -27,7 +28,9 @@ server.server.oninitialized = () => {
   const compatible = !!getUiCapability(caps) && !!agy?.entrypoints?.includes('aux_pane');
   if (!compatible) return;
   registerPrivateTools(server);
+  void startAutoScheduler().catch(e=>console.error('自动审核恢复失败：',e instanceof Error?e.message:'未知错误'));
 };
+process.stdin.on('end',stopAutoScheduler);
 server.connect(new StdioServerTransport()).catch((error: unknown) => {
   console.error('审核服务启动失败：', error instanceof Error ? error.message : String(error));
   process.exitCode = 1;

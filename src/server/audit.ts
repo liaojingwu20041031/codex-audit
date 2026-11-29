@@ -197,5 +197,5 @@ export async function readProject(auditId:string,files:string[],signal?:AbortSig
   if(!a.gitRead){a.gitRead=true;a.gitHead=p.head;await checkpoint(a);}
   if(a.reviewMode==='incremental')p.notes.push('工程展示当前未提交变更，可能含上次遗留；即使 HEAD 相同也不能认定源码未变。非精确本轮 Diff。');
   if(!a.bindingConfirmed)p.notes.push('此目录来自会话元数据，仅确认可读，尚未由用户确认与实际任务工程匹配。');
-  return result(a,p.sections,p.notes,{head:p.head,gitState:p.gitState,excluded:p.excluded,previousHead:a.baseline?.gitHead});
+  return result(a,files.length?[...p.sections.filter(s=>s.id.startsWith('file-')),...p.sections.filter(s=>!s.id.startsWith('file-'))]:p.sections,p.notes,{head:p.head,gitState:p.gitState,excluded:p.excluded,previousHead:a.baseline?.gitHead});
 }
