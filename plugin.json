@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "codex-audit",
   "displayName": "Codex 独立科研与工程审核",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "原生中文持续审核与自动双核审核：围绕人工核心目标和审核注意事项，Gemini 发散破局，GPT 严密复核、完善方案并亲自调控主线。自定义间隔、动态计时；人工定稿通道独立保留。",
   "logo": "assets/icon.png",
   "author": {

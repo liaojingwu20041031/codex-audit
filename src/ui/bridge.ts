@@ -1,6 +1,6 @@
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 
-export const app = new App({ name: 'Codex 独立审核', version: '0.3.0' }, {});
+export const app = new App({ name: 'Codex 独立审核', version: '0.3.1' }, {});
 function theme(ctx: ReturnType<typeof app.getHostContext>) {
   if (ctx?.theme) applyDocumentTheme(ctx.theme);
   if (ctx?.styles?.variables) applyHostStyleVariables(ctx.styles.variables);

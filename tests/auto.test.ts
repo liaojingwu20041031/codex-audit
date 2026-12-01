@@ -3,7 +3,7 @@ import{mkdtemp,mkdir,writeFile,appendFile,readFile,rm,utimes,rename}from'node:fs
 import{fakeCodex}from'./codex-host.mjs';import{execFile}from'node:child_process';import{promisify}from'node:util';
 
 test('自动双核：真实完成单飞、全文条件转发、停滞、暂停/目标修改、超时与人工草稿隔离',async()=>{
-  const root=await mkdtemp(path.join(os.tmpdir(),'audit-auto-')),home=path.join(root,'codex'),project=path.join(root,'project'),data=path.join(root,'data'),side='11111111-1111-4111-8111-111111111111',fake=await fakeCodex([side]);
+  const root=await mkdtemp(path.join(os.tmpdir(),'audit-auto-')),home=path.join(root,'codex'),project=path.join(root,'project'),data=path.join(root,'data'),side='11111111-1111-4111-8111-111111111111',replacement='22222222-2222-4222-8222-222222222222',another='33333333-3333-4333-8333-333333333333',fake=await fakeCodex([side,replacement,another]);
   let running=false,creates=0,sends=0,getStatus=200;const prompts:string[]=[];
   const host=createServer(async(req,res)=>{const chunks:Buffer[]=[];for await(const part of req)chunks.push(part);const body=JSON.parse(Buffer.concat(chunks).toString('utf8')||'{}');res.setHeader('Content-Type','application/json');
     if(req.url?.endsWith('CreateConversation')){creates++;prompts.push(body.prompt[0].text);res.end(JSON.stringify({conversation:{id:'auto-gemini'}}));}
@@ -87,6 +87,12 @@ test('自动双核：真实完成单飞、全文条件转发、停滞、暂停/�
     await appendFile(main,JSON.stringify({type:'response_item',payload:{type:'function_call_output',name:'send_message_to_thread',namespace:'codex_app',internal_chat_message_metadata_passthrough:{turn_id:'large-receipt',create_time:'2026-11-29T03:00:00Z'},output:`<codex_delegation><source_thread_id>${side}</source_thread_id><input>[自动审核执行 ${receiptRun}]\n跨窗口合成下发。</input></codex_delegation>`}})+'\n');
     const sentBeforeReceipt=fake.state.messages.length;await auto.tickAuto(key);assert.ok(c.run,'首个有界窗口尚无实际消息，继续核对原轮次');for(let i=0;i<3&&c.run;i++)await auto.tickAuto(key);assert.equal(c.run,undefined);assert.equal(c.status,'已下发');assert.equal(fake.state.messages.length,sentBeforeReceipt);
     assert.equal(fake.state.messages.filter(m=>m.threadId==='00000000-0000-4000-8000-000000000001').length,0,'所有自动轮次插件均不得向主线程代发');
+    // 客户端重启/重开侧聊：旧绑定失效时只自动接续唯一的官方直接关联，不猜多个目标。
+    await auto.configureAuto({...config,enabled:false,pauseOnly:true});
+    const attached=(ids:string[])=>process.env.CODEX_AUDIT_TEST_ATTACHED=JSON.stringify({threads:ids.map(id=>({id,attachedToThreadId:'00000000-0000-4000-8000-000000000001'}))});
+    const messagesBeforeRebind=fake.state.messages.length;attached([replacement]);await auto.configureAuto(config);assert.equal(c.targetId,replacement);assert.equal(c.enabled,true);assert.equal(fake.state.messages.length,messagesBeforeRebind,'仅开启/重绑不发送审核消息');
+    await auto.configureAuto({...config,enabled:false,pauseOnly:true});attached([side,another]);await assert.rejects(auto.configureAuto({...config,targetId:replacement}),/多个关联/);assert.equal(c.enabled,false);assert.equal(c.targetId,replacement);
+    attached([another]);await assert.rejects(auto.configureAuto({...config,targetId:'44444444-4444-4444-8444-444444444444'}),/不可达/);assert.equal(c.targetId,replacement,'用户明确指定的其他目标失效时不悄悄替换');
     auto.stopAutoScheduler();
   }finally{await fake.close();await new Promise<void>(resolve=>host.close(()=>resolve()));await rm(root,{recursive:true,force:true});}
 });

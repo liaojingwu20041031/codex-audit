@@ -53,9 +53,14 @@ export async function configureAuto(args:{reviewId:string;enabled:boolean;interv
   const context=await reviewContext(args.reviewId);if(!context?.projectRoot)throw new Error('请先选择主线程并核对可读工程。');
   const s=await getSettings(),key=threadKey({id:context.threadId,sourceId:context.sourceId}),old=s.autoReviews?.[key];
   if(args.pauseOnly&&old&&!args.enabled){old.enabled=false;old.nextAt=iso(Date.now()+interval(old));old.status=old.run?'已暂停 · 旧轮次待结束':'已暂停';old.summary='不再发起新轮次或转发尚未发送的报告；已发出的消息不能撤回。';await saveSettings();arm(key);return autoStatus(context.threadId,context.sourceId);}
-  const a=await ensureAudit(context.id),targetId=args.targetId??old?.targetId;
+  const a=await ensureAudit(context.id);let targetId=args.targetId??old?.targetId;
   let targetTitle=old?.targetTitle??'';
-  if(args.enabled){const targets=await sidechatTargets(a.id);const target=targets.targets.find(t=>t.threadId===targetId);if(!target)throw new Error('首次启用或恢复时请选择与本主线程明确关联、当前可达的 GPT 侧聊。');targetTitle=target.title;}
+  if(args.enabled){
+    const targets=await sidechatTargets(a.id);let target=targets.targets.find(t=>t.threadId===targetId);
+    if(!target&&(!targetId||targetId===old?.targetId)&&targets.targets.length===1&&targets.targets[0].association==='attached')target=targets.targets[0];
+    if(!target)throw new Error(!targets.targets.length?targets.note:targets.targets.length>1?'原绑定侧聊已失效，当前有多个关联 GPT 侧聊。请点击“重新选择 GPT 侧聊”，选定后再开启。':'所选 GPT 侧聊已不可达，请重新选择当前主线程的侧聊后开启。');
+    targetId=target.threadId;targetTitle=target.title;
+  }
   const c:AutoReview={...old,threadId:context.threadId,sourceId:context.sourceId,reviewId:context.id,projectRoot:context.projectRoot,targetId:targetId??'',targetTitle,enabled:args.enabled,intervalMinutes:args.intervalMinutes,goal:redact(args.goal).text,reviewGuidance:redact(args.reviewGuidance??old?.reviewGuidance??'').text,taskFile:args.taskFile?.trim()||undefined,revision:old?.revision??1,nextAt:iso(Date.now()+args.intervalMinutes*60000),status:args.enabled?'等待下次检查':'已暂停',summary:args.enabled?'已开启本任务红线内自动审核；GPT侧聊依实际宿主授权亲自调控。':'暂停只阻止新轮次及尚未转发的报告；已发出的消息不能撤回。',records:old?.records??[],quietChecks:old?.quietChecks??0,watchedFiles:old?.watchedFiles??[]};
   c.goal=await goalFor(c);if(args.enabled&&!c.goal.trim())throw new Error('请先填写最终目标和不可触碰的红线。');
   if(old&&(old.goal!==c.goal||old.reviewGuidance!==c.reviewGuidance||old.reviewId!==c.reviewId||old.projectRoot!==c.projectRoot||old.targetId!==c.targetId||old.taskFile!==c.taskFile)){c.revision++;c.waitingUntil=undefined;c.stagnationSignature=undefined;c.pendingChanges=true;}

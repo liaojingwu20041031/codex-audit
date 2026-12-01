@@ -6,7 +6,7 @@ import path from 'node:path';
 import { registerPrivateTools } from './tools';
 import {startAutoScheduler,stopAutoScheduler}from'./auto';
 
-const server = new McpServer({ name: 'codex-audit', version: '0.3.0' });
+const server = new McpServer({ name: 'codex-audit', version: '0.3.1' });
 const uri = 'ui://codex-audit/panel.html';
 registerAppTool(server, 'open_audit', {
   title: 'Codex 独立科研与工程审核',
